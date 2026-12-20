@@ -110,11 +110,17 @@ const context = {
 }
 
 class FakeDevice extends EventEmitter {
+	/** Output reports the surface has sent, oldest first */
+	writes = []
+	async write(data) {
+		this.writes.push(Buffer.from(data))
+		return data.length
+	}
 	async close() {}
 }
 
 const device = new FakeDevice()
-const surface = new XboxControllerWrapper('test', device, xboxControllerInfo, 'Test Pad', context)
+const surface = new XboxControllerWrapper('test', device, xboxControllerInfo, undefined, 'Test Pad', context)
 await surface.updateConfig({ stickDeadzone: 15, pressThreshold: 50, rotaryMaxRate: 15 })
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -124,9 +130,9 @@ device.emit('data', frame())
 await sleep(80)
 
 let failures = 0
-async function check(label, report, expected, { settle = 0 } = {}) {
+async function check(label, report, expected, { settle = 0, target = device } = {}) {
 	events = []
-	device.emit('data', report)
+	target.emit('data', report)
 	if (settle) await sleep(settle)
 
 	const actual = [...new Set(events)].sort()
