@@ -157,8 +157,15 @@ const DPAD_DIRECTIONS: Record<number, ControllerButton[]> = {
  * transport, and those are only decoded when the product says they apply.
  * @returns true if the frame was understood
  */
-export function parseInputReport(data: Buffer, state: GamepadState, _product?: ControllerProduct): boolean {
+export function parseInputReport(data: Buffer, state: GamepadState, product?: ControllerProduct): boolean {
 	// Frames are told apart by their first byte: a GIP command over USB, or the report id over Bluetooth
+
+	// The exception: some platforms hand over Bluetooth reports with the report id already stripped.
+	// The body then starts with the low byte of a stick, which can be any value, including a GIP
+	// command byte. So check for it first, and only for a controller we know is on Bluetooth.
+	if (product?.transport === 'bluetooth' && data.length === BLUETOOTH_BODY_LENGTH) {
+		return parseBluetoothReport(data, state)
+	}
 
 	if (data.length >= GUIDE_FRAME_LENGTH && data[0] === GIP_COMMAND_GUIDE) {
 		// The Xbox button arrives on its own, in a frame of its own. macOS repeats each one several
