@@ -39,6 +39,13 @@ const ROTARY_MIN_RATE = 2
 const VARIABLE_FLUSH_INTERVAL = 50
 const VARIABLE_DECIMALS = 3
 
+/**
+ * GIP power-on command: command 0x05, flags 0x20, sequence 0, one byte of payload, 0x00 for "on".
+ * A controller on USB sends no input until it has been powered on. The OS driver normally does
+ * this, but we can't rely on it everywhere.
+ */
+const GIP_POWER_ON = Buffer.from([0x05, 0x20, 0x00, 0x01, 0x00])
+
 interface RotaryState {
 	/** Signed speed bucket: 0 when centred, otherwise -ROTARY_LEVELS..ROTARY_LEVELS */
 	level: number
@@ -259,6 +266,15 @@ export class XboxControllerWrapper implements SurfaceInstance {
 
 	async init(): Promise<void> {
 		// The device was opened before this instance was constructed
+
+		if (this.#product?.transport === 'usb') {
+			// Bluetooth is plain HID and must not be sent GIP commands
+			try {
+				await this.#device.write(GIP_POWER_ON)
+			} catch (e) {
+				this.#logger.debug(`Could not send the GIP power-on command: ${e}`)
+			}
+		}
 	}
 
 	async close(): Promise<void> {

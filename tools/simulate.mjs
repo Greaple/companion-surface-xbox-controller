@@ -19,6 +19,7 @@ const importDist = (file) => import(pathToFileURL(path.join(distDir, file)).href
 
 const { XboxControllerWrapper } = await importDist('instance.js')
 const { xboxControllerInfo } = await importDist('models.js')
+const { findProduct } = await importDist('products.js')
 
 const STICK_MAX = 32767
 const TRIGGER_MAX = 1023
@@ -283,6 +284,46 @@ await check('BT stick centred', btFrame(), ['up 2/0', 'var leftStickYVariable=0'
 console.log('\n--- frames we should ignore ---')
 await check('short frame ignored', Buffer.alloc(4), [])
 await check('unknown command byte ignored', Buffer.concat([Buffer.from([0x99]), Buffer.alloc(18)]), [])
+
+console.log('\n--- GIP power-on at init ---')
+const GIP_POWER_ON = '0520000100'
+for (const [label, pid, expected] of [
+	['USB controller is powered on', 0x0b12, [GIP_POWER_ON]],
+	['Bluetooth controller gets nothing', 0x0b13, []],
+	['unknown product gets nothing', undefined, []],
+]) {
+	const initDevice = new FakeDevice()
+	const product = pid === undefined ? undefined : findProduct(0x045e, pid)
+	const initSurface = new XboxControllerWrapper('test-init', initDevice, xboxControllerInfo, product, 'Test', context)
+	await initSurface.init()
+	await initSurface.close()
+
+	const actual = initDevice.writes.map((w) => w.toString('hex'))
+	const ok = JSON.stringify(actual) === JSON.stringify(expected)
+	if (!ok) failures++
+	console.log(`${ok ? 'PASS' : 'FAIL'}  ${label} (wrote ${JSON.stringify(actual)})`)
+}
+
+class RefusingDevice extends FakeDevice {
+	async write() {
+		throw new Error('write refused')
+	}
+}
+const refusingSurface = new XboxControllerWrapper(
+	'test-init',
+	new RefusingDevice(),
+	xboxControllerInfo,
+	findProduct(0x045e, 0x0b12),
+	'Test',
+	context,
+)
+const initSurvives = await refusingSurface.init().then(
+	() => true,
+	() => false,
+)
+await refusingSurface.close()
+if (!initSurvives) failures++
+console.log(`${initSurvives ? 'PASS' : 'FAIL'}  a refused write does not fail init`)
 
 console.log('\n--- cleanup ---')
 await surface.close()
