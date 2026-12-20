@@ -19,6 +19,7 @@ const importDist = (file) => import(pathToFileURL(path.join(distDir, file)).href
 
 const { XboxControllerWrapper } = await importDist('instance.js')
 const { xboxControllerInfo } = await importDist('models.js')
+const { findProduct } = await importDist('products.js')
 
 const STICK_MAX = 32767
 const TRIGGER_MAX = 1023
@@ -178,6 +179,61 @@ await check('both stick clicks', frame({ buttons: BUTTON.leftStickClick | BUTTON
 	'down 3/4',
 ])
 await check('stick clicks released', frame(), ['up 2/4', 'up 3/4'])
+
+console.log('\n--- Share button over USB ---')
+/** @param {number} pid */
+async function openUsbSurface(pid) {
+	const usbDevice = new FakeDevice()
+	const usbSurface = new XboxControllerWrapper(
+		'test-usb',
+		usbDevice,
+		xboxControllerInfo,
+		findProduct(0x045e, pid),
+		'Test Pad (USB)',
+		context,
+	)
+	await usbSurface.updateConfig({ stickDeadzone: 15, pressThreshold: 50, rotaryMaxRate: 15 })
+	usbDevice.emit('data', frame())
+	await sleep(80)
+	return { usbDevice, usbSurface }
+}
+/**
+ * A full-length GIP input frame, with the given payload length in its header and bit 0 set in
+ * each of the given bytes
+ * @param {number} payloadLength
+ * @param {number[]} setBytes
+ */
+const sizedFrame = (payloadLength, setBytes = []) => {
+	const buf = Buffer.alloc(4 + payloadLength)
+	frame().copy(buf, 0, 0, 18)
+	buf[3] = payloadLength
+	for (const offset of setBytes) buf[offset] = 0x01
+	return buf
+}
+
+const series = await openUsbSurface(0x0b12)
+const onSeries = { target: series.usbDevice }
+// Firmware 5.0 and 5.1: 32 and 40 byte payloads, Share in byte 18
+await check('Series X|S, 40 byte payload: Share', sizedFrame(40, [18]), ['down 1/7'], onSeries)
+await check('Series X|S, 40 byte payload: released', sizedFrame(40), ['up 1/7'], onSeries)
+await check('Series X|S, 32 byte payload: Share', sizedFrame(32, [18]), ['down 1/7'], onSeries)
+await check('Series X|S, 32 byte payload: released', sizedFrame(32), ['up 1/7'], onSeries)
+// Firmware 5.5 and later: 44 byte payload, Share in byte 22
+await check('Series X|S, 44 byte payload: Share', sizedFrame(44, [22]), ['down 1/7'], onSeries)
+await check('Series X|S, 44 byte payload: released', sizedFrame(44), ['up 1/7'], onSeries)
+await check('Series X|S, 44 byte payload: byte 18 is not Share', sizedFrame(44, [18]), [], onSeries)
+await check('Series X|S: neutral', sizedFrame(40), [], onSeries)
+await check('Series X|S, unknown payload length: no Share', sizedFrame(50, [18, 22]), [], onSeries)
+await series.usbSurface.close()
+
+// On some Elite Series 2 firmware the back paddles are reported in this area instead
+const elite = await openUsbSurface(0x0b00)
+await check('Elite Series 2: bytes 18 and 22 are not Share', sizedFrame(40, [18, 22]), [], { target: elite.usbDevice })
+await check('Elite Series 2: 44 byte payload either', sizedFrame(44, [18, 22]), [], { target: elite.usbDevice })
+await elite.usbSurface.close()
+
+await check('unknown product: no Share', sizedFrame(40, [18, 22]), [])
+await check('unknown product: back to neutral', frame(), [])
 
 console.log('\n--- triggers ---')
 await check(

@@ -1,5 +1,5 @@
 import type { ControllerAxis, ControllerButton } from './models.js'
-import type { ControllerProduct } from './products.js'
+import { ControllerModelId, type ControllerProduct } from './products.js'
 import { normaliseSigned, normaliseUnsigned } from './util.js'
 
 export interface GamepadState {
@@ -67,6 +67,26 @@ const OFFSET = {
 
 /** An input frame is at least this long; anything shorter cannot hold the sticks */
 const INPUT_FRAME_LENGTH = 18
+
+/** Byte of a GIP frame header holding the payload length (single-byte form, below 0x80) */
+const OFFSET_PAYLOAD_LENGTH = 3
+
+/**
+ * Where a Series X|S puts its Share button (bit 0) in an input frame over USB. It moved when a
+ * firmware update lengthened the frame, so the payload length tells us which byte to read. Offsets
+ * count from the start of the frame, header included. This follows SDL's HIDAPI Xbox One driver;
+ * the Linux xpad driver agrees for the 40 and 44 byte payloads.
+ *
+ * Only the Series X|S is read: other models use this area for other things, such as the back
+ * paddles on some Elite Series 2 firmware.
+ */
+function seriesShareOffset(payloadLength: number): number | undefined {
+	// Firmware 5.0 and 5.1: 32 and 40 byte payloads
+	if (payloadLength < 44) return 18
+	// Firmware 5.5 and later
+	if (payloadLength === 44) return 22
+	return undefined
+}
 
 /** A guide frame carries the button state in a single byte */
 const GUIDE_OFFSET_STATE = 4
@@ -157,7 +177,7 @@ const DPAD_DIRECTIONS: Record<number, ControllerButton[]> = {
  * transport, and those are only decoded when the product says they apply.
  * @returns true if the frame was understood
  */
-export function parseInputReport(data: Buffer, state: GamepadState, _product?: ControllerProduct): boolean {
+export function parseInputReport(data: Buffer, state: GamepadState, product?: ControllerProduct): boolean {
 	// Frames are told apart by their first byte: a GIP command over USB, or the report id over Bluetooth
 
 	if (data.length >= GUIDE_FRAME_LENGTH && data[0] === GIP_COMMAND_GUIDE) {
@@ -180,6 +200,13 @@ export function parseInputReport(data: Buffer, state: GamepadState, _product?: C
 		state.axes.leftY = normaliseSigned(data.readInt16LE(OFFSET.leftY), STICK_MAX)
 		state.axes.rightX = normaliseSigned(data.readInt16LE(OFFSET.rightX), STICK_MAX)
 		state.axes.rightY = normaliseSigned(data.readInt16LE(OFFSET.rightY), STICK_MAX)
+
+		if (product?.modelId === ControllerModelId.XboxSeries) {
+			const shareOffset = seriesShareOffset(data[OFFSET_PAYLOAD_LENGTH])
+			if (shareOffset !== undefined && data.length > shareOffset) {
+				state.buttons.share = (data[shareOffset] & 0x01) !== 0
+			}
+		}
 
 		return true
 	}
